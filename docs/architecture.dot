@@ -1,0 +1,18 @@
+digraph system {
+graph [bgcolor="#F6F9FA", pad=0.38, nodesep=.36,ranksep=.42,fontname="DejaVu Sans Bold",fontcolor="#16384A",fontsize=21,labelloc=t,label="01    /    Lead generation in n8n\n "]
+node [shape=box,style="rounded,filled",fillcolor="white",color="#BCD0D8",fontname="DejaVu Sans",fontsize=12,margin="0.21,0.14",fontcolor="#16384A"]
+edge [color="#608090",arrowsize=.7,fontname="DejaVu Sans",fontsize=10,fontcolor="#385970"]
+start [label="Manual start  /  daily at 08:00 IST\nSchedule disabled by default",fillcolor="#15384A",fontcolor="white"]
+config [label="Config and query builder\nCity, category, radius and limit"]
+osm [label="Overpass API\nOpenStreetMap",fillcolor="#D4EFE9"]
+parse [label="Clean contact fields\nKeep phone or website"]
+loop [label="Check each usable lead\nSkip lookup if email exists"]
+web [label="Public website\nHomepage, then /contact",fillcolor="#D4EFE9"]
+dedupe [label="Remove repeats in this run\nCompare with stored keys"]
+sheet [label="Google Sheets  /  Leads\nRead existing rows once",fillcolor="#D4EFE9"]
+score [label="Score new leads\nSet priority and status"]
+save [label="Google Sheets  /  Leads\nAppend new rows only",fillcolor="#D4EFE9"]
+result [label="Run summary\nCounts for this execution",fillcolor="#15384A",fontcolor="white"]
+start->config;config->osm[label=" POST query"];osm->parse[label=" JSON"];parse->loop;loop->web[dir=both,label=" optional GET"];loop->dedupe;sheet->dedupe[label=" stored keys"];dedupe->score[label=" new"];score->save;save->result[label=" success"];dedupe->result[label=" no additions"];
+{rank=same;config;osm}{rank=same;loop;web}{rank=same;sheet;dedupe}{rank=same;score;save}
+}

@@ -1,0 +1,8 @@
+.env*
+.n8n/
+node_modules/
+__pycache__/
+*.log
+*.sqlite*
+credentials*.json
+.DS_Store

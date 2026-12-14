@@ -1,0 +1,20 @@
+digraph decisions {
+graph [bgcolor="#F6F9FA",pad=.38,nodesep=.4,ranksep=.38,fontname="DejaVu Sans Bold",fontcolor="#16384A",fontsize=21,labelloc=t,label="02    /    When a row is safe to append\n "]
+node [shape=box,style="rounded,filled",fillcolor="white",color="#BCD0D8",fontname="DejaVu Sans",fontsize=12,margin="0.21,0.14",fontcolor="#16384A"]
+edge [color="#608090",arrowsize=.7,fontname="DejaVu Sans",fontsize=10,fontcolor="#385970"]
+api [label="Overpass request\n60 s timeout · retry once after 5 s"]
+ok [label="Complete response and\nexactly one city centre?"]
+stop [label="Stop before writing\nInspect the failed node",fillcolor="#FCE0D6"]
+filter [label="Phone or website?"]
+drop [label="Count as discarded",fillcolor="#E6EDF1"]
+enrich [label="Optional email lookup\n10 s per page"]
+fail [label="No match or request failed\nKeep the lead with blank email",fillcolor="#F9EDCF"]
+key [label="Group by first available key\nPhone → domain → normalized name"]
+pick [label="Keep one row per key\nPrefer a row with email"]
+read [label="Sheet read succeeded?"]
+exists [label="Key already stored?"]
+skip [label="Skip existing row\nPreserve status and notes",fillcolor="#E6EDF1"]
+write [label="Score and append\nStatus = New",fillcolor="#D4EFE9"]
+api->ok[label=" success"];api->stop[label=" both attempts failed"];ok->stop[label=" no"];ok->filter[label=" yes, per record"];filter->drop[label=" no"];filter->enrich[label=" yes"];enrich->fail[label=" missing"];enrich->key[label=" found or skipped"];fail->key;key->pick;pick->read;read->stop[label=" no",constraint=false];read->exists[label=" yes"];exists->skip[label=" yes"];exists->write[label=" no"];
+{rank=same;ok;stop}{rank=same;filter;drop}{rank=same;enrich;fail}{rank=same;key;pick}{rank=same;skip;write}
+}

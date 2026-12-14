@@ -1,0 +1,905 @@
+{
+  "versionId": "5aaacc1e-76e5-474a-89e0-08e858fd0672",
+  "name": "Lead Generation Tool — Sahil Saeid",
+  "nodes": [
+    {
+      "id": "b5665fad-2852-401e-9009-2d289b9740c0",
+      "name": "Start (manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "bb5bdc08-8e8a-47cf-803a-96226e2d49d6",
+      "name": "Run daily (optional)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "fdf4542b-3699-47c1-b3e4-84c1a9366300",
+      "name": "Config — edit me",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        40
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e682c1a0-675a-4c61-86b6-fdbae48a22d0",
+              "name": "city",
+              "value": "Greater Noida",
+              "type": "string"
+            },
+            {
+              "id": "9fa93315-124f-466f-af84-e0569ce843f4",
+              "name": "category",
+              "value": "dentist",
+              "type": "string"
+            },
+            {
+              "id": "8ace0d06-b63d-42e3-b9e8-6cd21ca417dd",
+              "name": "search_radius_km",
+              "value": 8,
+              "type": "number"
+            },
+            {
+              "id": "00e63972-309b-4214-a283-32a4bdced1b4",
+              "name": "max_leads_per_run",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "6e4a4b3b-22f8-4aa8-a2fc-03e2bcf555f5",
+              "name": "google_sheet_name",
+              "value": "Leads",
+              "type": "string"
+            },
+            {
+              "id": "821657de-b6e4-4439-aef2-a199d9c3301e",
+              "name": "spreadsheet_url",
+              "value": "PASTE_GOOGLE_SHEET_URL_HERE",
+              "type": "string"
+            },
+            {
+              "id": "14c522e1-c725-40ac-9cb0-3f12bdb43b60",
+              "name": "enrich",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a84e97cb-046b-4e6d-8e2e-d0a80d1e6b50",
+      "name": "Build the search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const config = $input.first().json;\nconst city = config.city.trim();\nconst category = config.category.trim().toLowerCase();\nconst radius = Math.round(config.search_radius_km * 1000);\nconst limit = config.max_leads_per_run;\nif (!city || !category || !Number.isInteger(limit) || limit < 1 || !(radius > 0))\n  throw new Error('Check city, category, radius and lead limit in Config.');\nif (!/^https:\\/\\/docs\\.google\\.com\\/spreadsheets\\/d\\//.test(config.spreadsheet_url))\n  throw new Error('Paste your Google Sheet URL in Config first.');\n// OSM uses different tag families for different businesses.\nconst tags = new Map([\n  ['gym', [['leisure','fitness_centre'],['amenity','gym']]],\n  ['salon', [['shop','beauty'],['shop','hairdresser']]],\n  ['real_estate', [['office','estate_agent'],['shop','estate_agent']]],\n  ['coaching institute', [['amenity','training'],['office','educational_institution']]]\n]);\nconst filters = tags.get(category) || [['amenity',category]];\nconst center = 'node[\"place\"~\"^(city|town|village|municipality)$\"]';\nconst name = JSON.stringify(city);\nconst clauses = filters.map(([key,value]) =>\n  'nwr(around.origin:' + radius + ')[\"' + key + '\"=' + JSON.stringify(value) + '];');\n// Include the centre in the response so ambiguous names cannot mix cities.\nconst query = ['[out:json][timeout:45];',\n  '(' + center + '[\"name\"=' + name + '];' + center + '[\"name:en\"=' + name + '];)->.origin;',\n  '.origin out ids 2;', '(' + clauses.join('') + ');','out tags ' + limit + ';'].join('\\n');\nreturn [{json:{...config,city,category,query}}];"
+      }
+    },
+    {
+      "id": "62c9e454-4c0e-4c25-a854-0b6afd591400",
+      "name": "Fetch businesses from OpenStreetMap",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        40
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://overpass-api.de/api/interpreter",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ $json.query }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "stopWorkflow"
+    },
+    {
+      "id": "863ee9ff-d808-4fcd-a408-116451c75940",
+      "name": "Split into one item per business",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        40
+      ],
+      "parameters": {
+        "jsCode": "const result = $input.first().json;\nif (result.remark || result.error || !Array.isArray(result.elements))\n  throw new Error('Overpass returned incomplete data. ' + (result.remark || result.error || 'Check response.'));\nconst centers = result.elements.filter(item => !item.tags);\nif (centers.length !== 1)\n  throw new Error('Expected one city centre. Check spelling or use a unique OSM place name.');\nconst businesses = result.elements.filter(item => item.tags);\n// Keep the summary reachable on an empty search.\nreturn businesses.length ? businesses.map(item => ({json:item})) : [{json:{empty:true}}];"
+      }
+    },
+    {
+      "id": "70337366-ea3a-4f99-a88b-e0cd11970d94",
+      "name": "Clean up fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        40
+      ],
+      "parameters": {
+        "jsCode": "function findEmail(text) {\n  const matches = String(text || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,24}\\b/gi) || [];\n  return matches.find(value => !/(@(.+\\.)?example\\.(com|org|net)$|sentry|wixpress|\\.(png|jpe?g|gif|webp|svg|css|js)$|\\.\\.)/i.test(value)) || '';\n}\n\nconst config = $('Build the search').first().json;\nconst date = $now.setZone('Asia/Kolkata').toISODate();\nreturn $input.all().map(item => {\n  if (item.json.empty) return item;\n  const t = item.json.tags;\n  const businessName = (t.name || t['name:en'] || t.brand || '').trim();\n  // Keep the first listed number, including its country prefix.\n  let phone = (t.phone || t['contact:phone'] || t.mobile || '').split(/[;,]/)[0].trim();\n  phone = phone.replace(/(?!^\\+)\\D/g,'');\n  if (!/^\\+?\\d{7,15}$/.test(phone)) phone = '';\n  let site = (t.website || t['contact:website'] || t.url || '').split(';')[0].trim();\n  site = site.replace(/^(https?:)?\\/\\//i,'').replace(/\\/+$/,'');\n  // Only request HTTPS host names. Skip IP literals, ports and userinfo.\n  const valid = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}(?:[/?#][^\\s\\\\]*)?$/i;\n  const website = valid.test(site) ? 'https://' + site : '';\n  const street = t['addr:street'] || t['addr:place'];\n  const locality = t['addr:city'] || t['addr:suburb'] || t['addr:postcode'];\n  const parts = ['housenumber','street','place','suburb','city','postcode'];\n  const address = t['addr:full'] || parts.map(k => t['addr:'+k]).filter(Boolean).join(', ');\n  return {json:{business_name:businessName,category:config.category,phone,website,\n    email:findEmail(t.email || t['contact:email']),address,city:config.city,\n    fullAddress:!!(t['addr:full'] || (street && locality)),\n    source:'OpenStreetMap',collected_on:date}};\n});"
+      }
+    },
+    {
+      "id": "b9ce035f-d86c-4a4d-ab8f-68c93cab289a",
+      "name": "Check one business at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1340,
+        40
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "9101dcaa-db72-4630-91b6-a920a0125d61",
+      "name": "Keep only usable leads",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "de7b6de5-8bd9-4cbc-8093-3657531b8762",
+              "leftValue": "={{ Boolean($json.phone || $json.website) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6625ac52-447d-43a0-bda8-63ec2517cadf",
+      "name": "Look for an email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1780,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "abc8506d-9b38-4673-b47c-ca047862e8ce",
+              "leftValue": "={{ Boolean($json.website && !$json.email && $('Build the search').first().json.enrich) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "98762247-33a7-420e-b437-07b228a287f7",
+      "name": "Find email from website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        220
+      ],
+      "parameters": {
+        "url": "={{ $json.website.split(\"/\").slice(0,3).join(\"/\") + \"/\" }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "html"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0cb8d7a4-b188-4795-9805-b6b5b617d109",
+      "name": "Check homepage text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        220
+      ],
+      "parameters": {
+        "jsCode": "function findEmail(text) {\n  const matches = String(text || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,24}\\b/gi) || [];\n  return matches.find(value => !/(@(.+\\.)?example\\.(com|org|net)$|sentry|wixpress|\\.(png|jpe?g|gif|webp|svg|css|js)$|\\.\\.)/i.test(value)) || '';\n}\n\nconst lead = $('Keep only usable leads').item.json;\nreturn [{json:{...lead,email:findEmail($input.first().json.html)}}];"
+      }
+    },
+    {
+      "id": "29988dce-5db5-47cc-9a54-258674d6a8a0",
+      "name": "Try the contact page?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2440,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2c45e5b5-e595-4a4c-bbde-0322afa2eb2a",
+              "leftValue": "={{ !$json.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0f06d5c-4cd3-42a6-9603-b6d9d5e58cbe",
+      "name": "Read /contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2660,
+        200
+      ],
+      "parameters": {
+        "url": "={{ $json.website.split(\"/\").slice(0,3).join(\"/\") + \"/contact\" }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "html"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c24a2810-78f9-4404-a848-203d6cb2168a",
+      "name": "Check contact text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        200
+      ],
+      "parameters": {
+        "jsCode": "function findEmail(text) {\n  const matches = String(text || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,24}\\b/gi) || [];\n  return matches.find(value => !/(@(.+\\.)?example\\.(com|org|net)$|sentry|wixpress|\\.(png|jpe?g|gif|webp|svg|css|js)$|\\.\\.)/i.test(value)) || '';\n}\n\nconst lead = $('Keep only usable leads').item.json;\nreturn [{json:{...lead,email:findEmail($input.first().json.html)}}];"
+      }
+    },
+    {
+      "id": "30ea989d-5daf-4611-91e8-336ee19e2ea2",
+      "name": "Remove duplicates in this run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        -180
+      ],
+      "parameters": {
+        "jsCode": "function dedupeKey(row) {\n  let digits = String(row.phone || row.Phone || '').replace(/\\D/g,'');\n  if (/^0091\\d{10}$/.test(digits)) digits = digits.slice(4);\n  if (/^91\\d{10}$/.test(digits)) digits = digits.slice(2);\n  if (/^0\\d{10}$/.test(digits)) digits = digits.slice(1);\n  if (digits) return 'phone:' + digits;\n  const site = String(row.website || row.Website || '').trim().toLowerCase();\n  const domain = site.replace(/^https?:\\/\\//,'').replace(/^www\\./,'').split(/[/?#]/)[0];\n  if (domain) return 'site:' + domain;\n  const name = row.business_name || row['Business Name'] || '';\n  return 'name:' + String(name).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\n}\n\nconst fetched = $input.all().map(item => item.json).filter(row => !row.empty);\nconst usable = fetched.filter(row => row.phone || row.website);\nconst unique = new Map();\nfor (const row of usable) {\n  const id = dedupeKey(row);\n  const previous = unique.get(id);\n  if (!previous || (!previous.email && row.email)) unique.set(id,row);\n}\nreturn [{json:{leads:[...unique.values()],fetched:fetched.length,\n  usable:usable.length,duplicates_removed:usable.length - unique.size}}];"
+      }
+    },
+    {
+      "id": "fd97b9b8-e76e-400c-8437-51310a556ef5",
+      "name": "Read existing leads from sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        1780,
+        -180
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "={{ $('Config — edit me').first().json.spreadsheet_url }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config — edit me').first().json.google_sheet_name }}"
+        },
+        "options": {}
+      },
+      "onError": "stopWorkflow",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "9a342bfe-83b8-49e6-b550-c3392a190b5c",
+      "name": "Remove leads already in sheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        -180
+      ],
+      "parameters": {
+        "jsCode": "function dedupeKey(row) {\n  let digits = String(row.phone || row.Phone || '').replace(/\\D/g,'');\n  if (/^0091\\d{10}$/.test(digits)) digits = digits.slice(4);\n  if (/^91\\d{10}$/.test(digits)) digits = digits.slice(2);\n  if (/^0\\d{10}$/.test(digits)) digits = digits.slice(1);\n  if (digits) return 'phone:' + digits;\n  const site = String(row.website || row.Website || '').trim().toLowerCase();\n  const domain = site.replace(/^https?:\\/\\//,'').replace(/^www\\./,'').split(/[/?#]/)[0];\n  if (domain) return 'site:' + domain;\n  const name = row.business_name || row['Business Name'] || '';\n  return 'name:' + String(name).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\n}\n\nconst batch = $('Remove duplicates in this run').first().json;\nconst rows = $input.all().map(item => item.json).filter(row => Object.keys(row).length);\nconst existing = new Set();\nfor (const row of rows) {\n  if (!('Phone' in row || 'Website' in row || 'Business Name' in row))\n    throw new Error('Check the header row in Leads before writing.');\n  existing.add(dedupeKey(row));\n}\nconst leads = batch.leads.filter(row => !existing.has(dedupeKey(row)));\nreturn [{json:{leads,already_in_sheet:batch.leads.length - leads.length}}];"
+      }
+    },
+    {
+      "id": "a79c92da-4766-4c52-8444-6ff037df12c9",
+      "name": "Any new leads?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2220,
+        -180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3baab203-b3b3-4fc8-8f60-93f52ac98937",
+              "leftValue": "={{ $json.leads.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5edfe98c-cc88-4173-8721-5f788547673c",
+      "name": "Score each lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2440,
+        -340
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.leads.map(row => {\n  let score = 0;\n  if (row.phone) score += 40;\n  if (row.email) score += 30;\n  if (row.website) score += 20;\n  if (row.fullAddress) score += 10;\n  let priority = 'Low';\n  if (score >= 40) priority = 'Medium';\n  if (score >= 70) priority = 'High';\n  return {json:{\n    'Business Name':row.business_name, Category:row.category, Phone:row.phone,\n    Email:row.email, Website:row.website, Address:row.address, City:row.city,\n    'Lead Score':score, Priority:priority, Source:row.source,\n    'Collected On':row.collected_on, Status:'New'\n  }};\n});"
+      }
+    },
+    {
+      "id": "2c830c01-2ed8-4e49-a5f8-bb7922b3fce6",
+      "name": "Save new leads to Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        2660,
+        -340
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "={{ $('Config — edit me').first().json.spreadsheet_url }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config — edit me').first().json.google_sheet_name }}"
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "useAppend": true,
+          "handlingExtraData": "error"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "onError": "stopWorkflow"
+    },
+    {
+      "id": "add3c2ac-76ae-4ace-bec1-ec08b90124ba",
+      "name": "Run summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2900,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "const batch = $('Remove duplicates in this run').first().json;\nconst result = $('Remove leads already in sheet').first().json;\nconst added = result.leads;\nreturn [{json:{\n  fetched:batch.fetched, usable:batch.usable,\n  duplicates_removed:batch.duplicates_removed,\n  already_in_sheet:result.already_in_sheet,\n  new_leads_added:added.length,\n  with_email:added.filter(row => row.email).length,\n  with_phone:added.filter(row => row.phone).length,\n  discarded:batch.fetched - batch.usable\n}}];"
+      }
+    },
+    {
+      "id": "37d5d7d7-705c-460d-96a5-80a48fe6717c",
+      "name": "Note 22",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        200
+      ],
+      "parameters": {
+        "content": "## Daily at 8 am IST\n\n\n\n\n\n\n\n\nEnable this to run every morning automatically.",
+        "width": 310,
+        "height": 290,
+        "color": 3
+      }
+    },
+    {
+      "id": "2461909a-b88a-426a-9a44-61c45d6c4380",
+      "name": "Note 23",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        -160
+      ],
+      "parameters": {
+        "content": "## 01   Set up the search\nChange city + category here. Nothing else needs editing to run for a new niche.\n\nFirst run only — paste your spreadsheet URL.",
+        "width": 420,
+        "height": 160,
+        "color": 5
+      }
+    },
+    {
+      "id": "9372563b-502c-4494-8406-aa7f349879d3",
+      "name": "Note 24",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        620,
+        -160
+      ],
+      "parameters": {
+        "content": "## 02   Find businesses\nI used Overpass because it needs no key. I stop if the city is ambiguous or the result is incomplete.\n\n© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "width": 630,
+        "height": 160,
+        "color": 7
+      }
+    },
+    {
+      "id": "cc78c0c8-9ddc-4b50-857b-80bdbf384f2f",
+      "name": "Note 25",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1550,
+        0
+      ],
+      "parameters": {
+        "content": "## 03   Check public contact details\nI skip sites that already have an email. If the homepage has none, I try /contact once. A failed request leaves the email blank.",
+        "width": 820,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "b74e608d-7e38-41d7-9424-76bc08f0d0a2",
+      "name": "Note 26",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        -420
+      ],
+      "parameters": {
+        "content": "## 04   Check both lists\nI compare the phone first, then the domain if there’s no phone. I read the sheet once per run. A failed read stops all writes.",
+        "width": 740,
+        "height": 150,
+        "color": 5
+      }
+    },
+    {
+      "id": "15f78aea-e643-407c-9f08-56998fdb881c",
+      "name": "Note 27",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2350,
+        -560
+      ],
+      "parameters": {
+        "content": "## 05   Append new rows only\nPhone +40 · email +30 · website +20 · full address +10. High starts at 70, Medium at 40.",
+        "width": 620,
+        "height": 140,
+        "color": 6
+      }
+    },
+    {
+      "id": "087c16d4-5d63-450a-aca9-4b5f0de650de",
+      "name": "Note 28",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2840,
+        -10
+      ],
+      "parameters": {
+        "content": "Check this after every run.",
+        "width": 300,
+        "height": 100,
+        "color": 3
+      }
+    }
+  ],
+  "connections": {
+    "Run daily (optional)": {
+      "main": [
+        [
+          {
+            "node": "Config — edit me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (manual)": {
+      "main": [
+        [
+          {
+            "node": "Config — edit me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config — edit me": {
+      "main": [
+        [
+          {
+            "node": "Build the search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the search": {
+      "main": [
+        [
+          {
+            "node": "Fetch businesses from OpenStreetMap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch businesses from OpenStreetMap": {
+      "main": [
+        [
+          {
+            "node": "Split into one item per business",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into one item per business": {
+      "main": [
+        [
+          {
+            "node": "Clean up fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean up fields": {
+      "main": [
+        [
+          {
+            "node": "Check one business at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check one business at a time": {
+      "main": [
+        [
+          {
+            "node": "Remove duplicates in this run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keep only usable leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only usable leads": {
+      "main": [
+        [
+          {
+            "node": "Look for an email?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check one business at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look for an email?": {
+      "main": [
+        [
+          {
+            "node": "Find email from website",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check one business at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try the contact page?": {
+      "main": [
+        [
+          {
+            "node": "Read /contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check one business at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find email from website": {
+      "main": [
+        [
+          {
+            "node": "Check homepage text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check homepage text": {
+      "main": [
+        [
+          {
+            "node": "Try the contact page?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read /contact": {
+      "main": [
+        [
+          {
+            "node": "Check contact text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check contact text": {
+      "main": [
+        [
+          {
+            "node": "Check one business at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove duplicates in this run": {
+      "main": [
+        [
+          {
+            "node": "Read existing leads from sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read existing leads from sheet": {
+      "main": [
+        [
+          {
+            "node": "Remove leads already in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove leads already in sheet": {
+      "main": [
+        [
+          {
+            "node": "Any new leads?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any new leads?": {
+      "main": [
+        [
+          {
+            "node": "Score each lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score each lead": {
+      "main": [
+        [
+          {
+            "node": "Save new leads to Google Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save new leads to Google Sheet": {
+      "main": [
+        [
+          {
+            "node": "Run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "tags": []
+}
