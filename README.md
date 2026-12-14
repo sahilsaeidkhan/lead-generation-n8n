@@ -51,7 +51,7 @@ The integration test imports the original export into a temporary n8n directory,
 
 ## Live checks and operating limits
 
-Live Overpass access was denied in the test environment. Google OAuth, genuine Sheets writes and the scheduler remain unverified. Before use, confirm the map response, sheet headers and append counts with two categories. Change a status manually and confirm it survives a repeat run.
+See the [14 December field test](docs/live-test.md) for the Swiss Overpass results and Google Sheets readback. The default Overpass endpoint denied access here. Native n8n Sheets OAuth and the scheduler remain unverified. Before use, confirm the map response, sheet headers and append counts with two categories. Change a status manually and confirm it survives a repeat run.
 
 Only request pages you have permission to access. Restrict outbound traffic to public destinations before enabling enrichment on self-hosted n8n. The website field comes from external data. The lookup skips redirects and checks just the homepage and /contact. Verify any addresses before outreach. Respect the service limits and use a suitable hosted or self-managed endpoint for larger workloads.
 

@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "rows":
             return self.answer(db[cat] or [{}])
         if route == "alpha.test":
-            return self.answer("info@example.com hello@alpha.test")
+            return self.answer("info@example.com benutzer@domain.com hello@alpha.test")
         if route == "beta.test":
             return self.answer(
                 "desk@beta.test" if rest == ["contact"] else "image@2x.png"
